@@ -574,6 +574,22 @@ local function normalizeItem(item)
   end
 end
 
+-- ---------------------------------------------------------------- fixed mark
+-- Pieces that Fix already worked on carry a mark in the item itself, so
+-- Fix can't run twice on the same area (each run would add more cuts and
+-- fades). The mark is part of the item, so Undo removes it too. Apply and
+-- Reset clear it.
+local FIXED_KEY = "P_EXT:Daniel_Normalize_fixed"
+
+local function setFixed(item, on)
+  reaper.GetSetMediaItemInfo_String(item, FIXED_KEY, on and "1" or "", true)
+end
+
+local function isFixed(item)
+  local _, v = reaper.GetSetMediaItemInfo_String(item, FIXED_KEY, "", false)
+  return v == "1"
+end
+
 -- ---------------------------------------------------------------- main
 -- The items to work on for one track. With "Only inside time selection"
 -- on and a time selection set, items crossing its edges are cut there
@@ -607,7 +623,7 @@ local function itemsInScope(track, S)
   return inside
 end
 
-local function run(S)
+local function run(S, skipFixed)
   target, minlen, maxgain = S.target, S.minlen, S.maxgain
   doSplit, thresh, minSection = S.split ~= 0, S.thresh, S.minsect
   gapDb, silBoost, pauseDip = S.gapdb, S.silboost, S.pausedip
@@ -626,6 +642,10 @@ local function run(S)
     local items = itemsInScope(track, S)
 
     for _, item in ipairs(items) do
+     if skipFixed and isFixed(item) then
+      -- Fix already did this piece: leave it as it is
+     else
+      setFixed(item, false)
       local take = reaper.GetActiveTake(item)
       local pieces = { item }
 
@@ -645,6 +665,7 @@ local function run(S)
       end
 
       for _, piece in ipairs(pieces) do normalizeItem(piece) end
+     end
     end
   end
 
@@ -665,6 +686,7 @@ local function resetGains(S)
   for ti = 0, n - 1 do
     local track = reaper.GetSelectedTrack(0, ti)
     for _, item in ipairs(itemsInScope(track, S)) do
+      setFixed(item, false)
       reaper.SetMediaItemInfo_Value(item, "D_VOL", 1)
       local take = reaper.GetActiveTake(item)
       if take then
@@ -1034,11 +1056,33 @@ end
 
 local FIX_CEIL_DB = -1.0 -- after Fix, the loudest peak in the selection sits here (dBFS)
 
+-- true when every audio piece on the selected tracks inside a..b was
+-- already fixed (pieces that only touch the edges with a crossfade don't count)
+local function alreadyFixed(a, b)
+  local n = 0
+  for ti = 0, reaper.CountSelectedTracks(0) - 1 do
+    local track = reaper.GetSelectedTrack(0, ti)
+    for ii = 0, reaper.CountTrackMediaItems(track) - 1 do
+      local item = reaper.GetTrackMediaItem(track, ii)
+      local p1 = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+      local p2 = p1 + reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+      local take = reaper.GetActiveTake(item)
+      if math.min(p2, b) - math.max(p1, a) > 2 * XFADE
+      and take and not reaper.TakeIsMIDI(take) then
+        if not isFixed(item) then return false end
+        n = n + 1
+      end
+    end
+  end
+  return n > 0
+end
+
 -- "Fix": normalize only what's inside the selection (razor edit or time
 -- selection), then turn down whatever there would still clip
 local function fixSelection(S)
   local a, b = fixRange()
   if not a then return true end
+  if alreadyFixed(a, b) then return true end -- this area was fixed already
   reaper.GetSet_LoopTimeRange2(0, true, false, a, b, false) -- the normalize reads the time selection
   local only = {}
   for k, v in pairs(S) do only[k] = v end
@@ -1046,7 +1090,7 @@ local function fixSelection(S)
 
   reaper.Undo_BeginBlock()
   -- 1. normalize just the selection, like Apply
-  if not run(only) then reaper.Undo_EndBlock("Fix clipping", -1); return false end
+  if not run(only, true) then reaper.Undo_EndBlock("Fix clipping", -1); return false end
 
   -- 2. then turn down anything in the selection that would still clip, so its
   --    loudest peak sits at FIX_CEIL_DB
@@ -1068,6 +1112,7 @@ local function fixSelection(S)
           reaper.SetMediaItemInfo_Value(item, "D_VOL",
             reaper.GetMediaItemInfo_Value(item, "D_VOL") * maxGain / vol)
         end
+        setFixed(item, true) -- Fix stays off for this piece until Undo, Apply or Reset
       end
     end
   end
@@ -1099,12 +1144,15 @@ local function frame()
   ImGui.EndDisabled(ctx)
   ImGui.SameLine(ctx)
   -- [Fix] works on the selection (set by Find clipping, or adjusted by hand)
-  ImGui.BeginDisabled(ctx, fixRange() == nil)
+  local fa, fb = fixRange()
+  local fixedHere = fa ~= nil and alreadyFixed(fa, fb)
+  ImGui.BeginDisabled(ctx, fa == nil or fixedHere)
   if ImGui.Button(ctx, "Fix") then
     warn = not fixSelection(S)
   end
-  if ImGui.IsItemHovered(ctx) then
-    ImGui.SetTooltip(ctx, "Normalize only the selection")
+  if ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_AllowWhenDisabled) then
+    ImGui.SetTooltip(ctx, fixedHere and "This selection is already fixed"
+                                     or "Normalize only the selection")
   end
   ImGui.EndDisabled(ctx)
   ImGui.SameLine(ctx)
@@ -1130,12 +1178,34 @@ local function frame()
   end
 end
 
+-- Escape closes the window. Not while a preset dialog is open (there
+-- Escape means Cancel) or while typing in a number box (there it undoes
+-- the typing). The window hands the keyboard back to REAPER after clicks,
+-- so with js_ReaScriptAPI, Escape also works while the mouse is over it.
+local escDown = false
+local function escapePressed()
+  if ImGui.IsPopupOpen(ctx, "", ImGui.PopupFlags_AnyPopupId)
+  or ImGui.IsAnyItemActive(ctx) then escDown = true; return false end
+  if ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows)
+  and ImGui.IsKeyPressed(ctx, ImGui.Key_Escape, false) then return true end
+  if reaper.JS_VKeys_GetState
+  and ImGui.IsWindowHovered(ctx, ImGui.HoveredFlags_RootAndChildWindows) then
+    local down = reaper.JS_VKeys_GetState(-2):byte(27) ~= 0 -- 27 = VK_ESCAPE
+    local fire = down and not escDown
+    escDown = down
+    return fire
+  end
+  escDown = false
+  return false
+end
+
 local function loop()
   local flags = ImGui.WindowFlags_AlwaysAutoResize | ImGui.WindowFlags_NoCollapse
   for _, c in ipairs(COLORS) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
   local visible, open = ImGui.Begin(ctx, TITLE .. "###main", true, flags)
   if visible then
-    frame()
+    if escapePressed() then open = false end -- checked before drawing, so a
+    frame()                                  -- dialog's own Escape doesn't count
     keepReaperFocus()
     ImGui.End(ctx)
   end

@@ -616,7 +616,7 @@
     </reapack>
 
     <reapack name="Daniel_Normalize items on selected tracks.lua" type="script" desc="Daniel_Normalize items on selected tracks.lua">
-      <version name="2.1" author="Daniel" time="2026-10-01T00:00:00Z">
+      <version name="2.2" author="Daniel" time="2026-11-02T00:00:00Z">
         <source main="main">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/refs/heads/master/Scripts/Utility/Daniel_Normalize%20items%20on%20selected%20tracks.lua</source>
       </version>
     </reapack>

@@ -1,2 +1,2 @@
-Daniel_Reaper_Protools v7.1.ReaperConfigZip
-557b28c34f55f5f406b3cab89a529a4c163a29e9361161cbbafdeb3196a1520a
+Daniel_Reaper_Protools v7.2.ReaperConfigZip
+7f2ef4b9cfaf12c1c566cd50bda9811b36367312af639356fd613df4823a113c

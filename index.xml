@@ -406,7 +406,7 @@
     </reapack>
 
     <reapack name="Daniel_Zoom in horizontal.lua" type="script" desc="Daniel_Zoom in horizontal.lua">
-      <version name="1.0" author="Daniel" time="2025-05-01T00:00:00Z">
+      <version name="1.1" author="Daniel" time="2027-12-06T00:00:00Z">
         <source main="main">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/refs/heads/master/Scripts/Protools/Daniel_Zoom%20in%20horizontal.lua</source>
       </version>
     </reapack>

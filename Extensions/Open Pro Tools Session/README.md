@@ -2,7 +2,7 @@
 
 A REAPER extension that opens **Pro Tools sessions (`.ptx` and `.ptf`)** directly in REAPER.
 
-**Current version: 1.10.** See the [version history](#version-history).
+**Current version: 1.11.** See the [version history](#version-history).
 
 Choose **File > Open project**, select a `.ptx` or `.ptf` file, and REAPER opens it as a REAPER project. Your tracks, clips, fades, routing, automation, plug-in slots, mixer settings and surround panning come with it.
 
@@ -32,8 +32,8 @@ The Pro Tools session file is never changed.
 - Opens `.ptx` (Pro Tools 10 and newer) and `.ptf` (Pro Tools 7 to 9) files from **File > Open project**, like any REAPER project.
 - No Pro Tools needed. No other software or scripts needed.
 - Works on **macOS, Windows and Linux**.
-- Converts tracks, clips, fades, clip gain, MIDI, sends, buses, groups, VCAs, automation, tempo, markers, track colours and more.
-- Converts multichannel and surround sessions (LCR, Quad, 5.0, 5.1, 7.0, 7.1): all channels, the Pro Tools surround panner and the LFE level. Main outputs get ReaSurroundPan.
+- Converts tracks, folder tracks, clips, fades, clip gain, MIDI, sends, buses, groups, VCAs, automation, tempo, markers, track colours and more.
+- Converts multichannel and surround sessions (LCR, Quad, 5.0, 5.1, 7.0, 7.1, and Dolby Atmos formats such as 7.1.2): all channels, the Pro Tools surround panner, the LFE level and height on .2 paths. Main 5.x outputs get ReaSurroundPan.
 - Routing works as in Pro Tools: what is silent in Pro Tools is silent in REAPER, and the report tells you why.
 - Avid EQ3 and Dyn3 plug-ins become REAPER stock plug-ins with the same settings. Every other plug-in keeps its slot as a named placeholder.
 - Writes a **conversion report** that lists what was converted and what needs a check.
@@ -103,6 +103,8 @@ If you open the same session again, a REAPER project with that name already exis
 | Timecode rate (23.976, 24, 25, 29.97, 29.97 drop, 30, 30 drop) | Project frame rate |
 | Tempo and meter changes | Tempo map |
 | Markers and memory locations | Markers and regions |
+| Markers on marker rulers 2 to 5 (Pro Tools 2023.12 and newer) | Markers (REAPER has one marker ruler). The report lists them. |
+| Track markers (Pro Tools 2023.12 and newer) | Markers (REAPER has no track markers). The report lists them. |
 | Track comments | Project notes, and SWS track notes (if SWS is installed) |
 
 ### Tracks and mixer
@@ -110,7 +112,8 @@ If you open the same session again, a REAPER project with that name already exis
 | Pro Tools | REAPER |
 |---|---|
 | Audio, aux, MIDI, instrument, VCA and video tracks | Tracks in the same order |
-| Mono, stereo and multichannel tracks (LCR, Quad, 5.0, 5.1, 7.0, 7.1 and more) | Tracks with the same number of channels. The master gets enough channels too. |
+| Basic folders and routing folders | REAPER folders, with the same tracks inside (see [Folder tracks](#folder-tracks)) |
+| Mono, stereo and multichannel tracks (LCR, Quad, 5.0 to 7.1, Dolby Atmos formats 5.0.2 to 7.1.6, Ambisonics 1st to 3rd order) | Tracks with the same number of channels. The master gets enough channels too. |
 | Track names and colours (exact Pro Tools colours) | Track names and colours |
 | Volume, pan and mute | Volume, pan and mute. The stereo pan law is the same as Pro Tools (-3 dB in the middle, measured in Pro Tools and REAPER). |
 | Surround panner | One send per speaker, or ReaSurroundPan (see [Surround](#surround)) |
@@ -245,6 +248,9 @@ Pro Tools and the converted project use **film order**:
 | 5.1 | L C R Ls Rs LFE |
 | 7.0 | L C R Lss Rss Lsr Rsr |
 | 7.1 | L C R Lss Rss Lsr Rsr LFE |
+| 7.1.2 | L C R Lss Rss Lsr Rsr LFE Lts Rts |
+
+Dolby Atmos formats (5.0.2 to 7.1.6) have the bed channels first, then the height channels.
 
 The extension does not change your hardware outputs. Set the master's outputs to your speakers.
 
@@ -257,9 +263,28 @@ A mono or stereo track (or send) that goes to a surround path has a surround pan
 - side % (7.0 and 7.1)
 - front, rear and front/rear divergence
 - the LFE level (5.1 and 7.1)
+- height on 5.0.2, 5.1.2, 7.0.2 and 7.1.2 paths
 - the automation of all of these
 
 The pan law is the Pro Tools pan law, measured in Pro Tools.
+
+### Height (Dolby Atmos formats)
+
+On a path with height speakers, the Pro Tools panner has six more controls: height, size, height enable, height mode, zone mask and speaker snap.
+
+**Height** is converted on paths with 2 height speakers (5.0.2, 5.1.2, 7.0.2, 7.1.2). This was measured in Pro Tools Studio 2024.6 on a 7.1.2 path: a test tone was recorded with height from 0 to 97 % and front position from -94 to +97. The converted project matches within 0.6 dB (levels above -20 dB):
+
+- the bed speakers get the normal pan, times cos(height)
+- the two height speakers get sin(height), panned left/right by the front position (constant power)
+- height 0 to 100 % is 0 to 90 degrees
+
+**Not converted (listed in the report as warnings):**
+
+- size, height mode, zone mask and speaker snap
+- height enable off
+- height on paths with 4 or 6 height speakers (5.0.4 to 7.1.6). Pro Tools Studio cannot make these paths, so they were not measured.
+
+Not measured: height when the front/rear position is not fully front. A blend of front and rear position is used for the height speakers.
 
 ### Two ways to convert a panner
 
@@ -273,7 +298,7 @@ The pan law is the Pro Tools pan law, measured in Pro Tools.
 
 Then you can move the pan in REAPER with the ReaSurroundPan window. Its output pins are set to film order. Its automation becomes ReaSurroundPan envelopes.
 
-**2. One send per speaker.** All other cases (sends, divergence, centre % between 0 and 100, LCR, Quad, 7.0, 7.1) become one send per speaker. Each send has the level of that speaker. Pan automation becomes send volume envelopes. The sound is the same as in Pro Tools, but to change the pan you change the send levels.
+**2. One send per speaker.** All other cases (sends, divergence, centre % between 0 and 100, LCR, Quad, 7.0, 7.1, Dolby Atmos formats) become one send per speaker. Each send has the level of that speaker. Pan automation becomes send volume envelopes. The sound is the same as in Pro Tools, but to change the pan you change the send levels.
 
 Why two ways: ReaSurroundPan has a different law for divergence and for centre % between 0 and 100. For these cases only the sends give the Pro Tools sound.
 
@@ -308,6 +333,15 @@ To keep this routing, the extension makes a new track with the bus name. It rece
 
 It is silent, as in Pro Tools. To hear it, raise its volume and turn on its master send. The end message and the report list each of these tracks.
 
+### Folder tracks
+
+Pro Tools basic folders and routing folders become REAPER folders, with the same tracks inside and the same nesting.
+
+- **Basic folder:** a REAPER folder track. It does not change the sound (0 dB, no plug-ins).
+- **Routing folder:** an aux track in Pro Tools. It becomes a REAPER folder track that receives the tracks inside it.
+
+In REAPER, every track inside a folder sends its master send through the folder track. In Pro Tools, a track inside a routing folder can output somewhere else. When a track inside a routing folder does not output to that folder, the routing folder stays a normal track (not a folder), so the sound stays the same. The report says which folder and which track.
+
 ### Silent tracks
 
 Some Pro Tools tracks make no sound: their output is "no output", or their output bus goes to no aux track and no hardware output. In REAPER these tracks have the master send off, so they stay silent. The end message and the report list them with the reason.
@@ -322,6 +356,8 @@ Some Pro Tools tracks make no sound: their output is "no output", or their outpu
 | Track records from a bus | REAPER has no bus inputs: the track receives from the tracks that feed the bus and records its output |
 | 30 drop frame | REAPER has no 30 drop: 30 fps is used |
 | More than one master fader | REAPER has one master: only the first master fader's inserts are converted |
+| Routing folder with a track that outputs elsewhere | Not a REAPER folder (see [Folder tracks](#folder-tracks)) |
+| Marker rulers 2 to 5, track markers | Normal markers on the one REAPER marker ruler |
 
 ---
 
@@ -333,6 +369,7 @@ Some Pro Tools tracks make no sound: their output is "no output", or their outpu
 - Track inputs from hardware (record inputs): set them in REAPER
 - Hardware outputs of the master: set them in REAPER
 - Surround panners of sources with more than 2 channels
+- Dolby Atmos panner size, height mode, zone mask and speaker snap, and height on paths with 4 or 6 height speakers
 - Track heights and window layout
 - Group attributes other than volume, mute, solo and media edits
 - Sessions from Pro Tools 5 and 6 on old PowerPC Macs
@@ -347,7 +384,7 @@ Some Pro Tools tracks make no sound: their output is "no output", or their outpu
 | macOS | 10.15 or newer, Apple Silicon and Intel |
 | Windows | 64-bit |
 | Linux | x86_64, glibc 2.17 or newer |
-| Pro Tools sessions | `.ptx` from Pro Tools 10 and newer. Tested with Pro Tools 12.5 HD (Windows) and 2021.7 (macOS). |
+| Pro Tools sessions | `.ptx` from Pro Tools 10 and newer. Tested with Pro Tools 12.5 HD (Windows), 2021.7 (macOS), 2023.9 Ultimate sessions and Pro Tools Studio 2024.6 (macOS). |
 | Older sessions | `.ptf` from Pro Tools 7 to 9: audio and MIDI clips. Tested only with the open-source ptformat test sessions. |
 | ReaPack | To install the placeholder JSFX |
 | SWS (optional) | Needed only for track notes from Pro Tools track comments |
@@ -369,20 +406,28 @@ The Pro Tools session file and the audio files are never changed.
 
 The report has these parts:
 
-- **Converted:** counts of tracks, items, fades, sends, markers, plug-ins and so on. Sessions with surround panners also show how many ReaSurroundPan instances were made.
+- **Converted:** counts of tracks, items, fades, sends, markers, plug-ins and so on. Sessions with surround panners also show how many ReaSurroundPan instances were made. Sessions with folders show how many REAPER folders were made.
 - **Not converted:** what the extension cannot convert
 - **Warnings:** things that need your attention
 - **Stock plug-ins:** each converted plug-in with its settings. Lines that start with `!` need a check.
 - **Groups, VCAs and track states:** also VCAs of inactive groups, and tracks that record from a bus
 - **Muted clips:** check that these are muted in Pro Tools too
 - **Audio files outside the session folder**
-- **Tracks:** each track with its volume, pan, output, sends and inserts (-inf is shown as -inf)
+- **Tracks:** each track with its volume, pan, output, sends and inserts (-inf is shown as -inf), and the folder it is in
 
 Long lists in the report are cut to keep it readable.
 
 ---
 
 ## Version history
+
+**1.11**
+- Folder tracks: basic folders and routing folders become REAPER folders, with the same nesting. See [Folder tracks](#folder-tracks).
+- Basic folders no longer show a false "soloed" state.
+- Channel formats are read exactly: LCR is 3 channels, 7.0 and 7.1 aux and master tracks have all channels, and the Dolby Atmos formats (5.0.2 to 7.1.6) and Ambisonics (1st to 3rd order) have the right number of channels.
+- Dolby Atmos paths (for example 7.1.2): the height channels are part of the path. Panner height on paths with 2 height speakers is converted. See [Height](#height-dolby-atmos-formats).
+- Markers on marker rulers 2 to 5 and track markers (Pro Tools 2023.12 and newer) become markers. The report lists them.
+- Tick-based audio tracks: clip and fade positions are converted with the tempo map. Before, these clips were about 241 days into the project.
 
 **1.10**
 - Surround: the Pro Tools surround panner is converted for LCR, Quad, 5.0, 5.1, 7.0 and 7.1 (position, centre %, side %, divergence, LFE level, and their automation). Main outputs with a simple pan get ReaSurroundPan. See [Surround](#surround).

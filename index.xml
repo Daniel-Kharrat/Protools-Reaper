@@ -434,6 +434,12 @@
         <source main="main">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/refs/heads/master/Scripts/Protools/Daniel_Razor%20select%20current%20item%20and%20extend%20selection.lua</source>
       </version>
     </reapack>
+
+    <reapack name="Daniel_Copy to Send.lua" type="script" desc="Daniel_Copy to Send.lua">
+      <version name="1.0" author="Daniel" time="2026-12-13T00:00:00Z">
+        <source main="main">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/refs/heads/master/Scripts/Protools/Daniel_Copy%20to%20Send.lua</source>
+      </version>
+    </reapack>
     
   </category>
   

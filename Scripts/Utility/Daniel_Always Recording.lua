@@ -1,8 +1,8 @@
 -- Daniel_Always Recording.lua
--- Version: 2.1
+-- Version: 2.9
 -- Author: Daniel Kharrat
 --
--- Live waveform viewer + click-select + drag-to-anywhere. Two sources:
+-- Live waveform viewer + click-select + drag-to-anywhere. Three sources:
 --   Hardware input (extension): the "Daniel_Always Recording" extension
 --     (reaper_daniel_always_recording) keeps ONE global rolling buffer of a
 --     hardware input in REAPER's audio engine: no effect, no hidden track,
@@ -10,31 +10,34 @@
 --     switch project tabs. The buffer runs only while this window is open
 --     (on at start, off when it closes). The extension's action
 --     "Daniel_Always Recording: Show window (toggle)" opens/closes this window.
---   Application (extension, macOS 14.2+ or Linux with PipeWire): the
---     extension records the audio of one app (for example a web browser
---     playing YouTube), or all system audio except REAPER. On macOS a small
---     helper app does the capture; macOS asks once for "System Audio
---     Recording" permission for it. On Linux no permission is needed.
---   Effect on a track (manual): the paired Daniel_Always Recording.jsfx,
---     placed by you on any track / Input FX / Monitor FX. Only the instance
---     in the CURRENTLY FOCUSED project is kept on; every other instance is
---     switched offline.
+--   Application (extension, macOS 14.2+, Windows 10 version 2004+ or
+--     Linux with PipeWire): the extension records the audio of one app (for
+--     example a web browser playing YouTube), or all system audio except
+--     REAPER. On macOS a small helper app does the capture; macOS asks once
+--     for "System Audio Recording" permission for it. Windows and Linux need
+--     no permission.
+--   Effect on a track (manual): the paired JSFX "Daniel_Always Recording"
+--     (installed separately), placed by you on any track / Input FX /
+--     Monitor FX. Only the instance in the CURRENTLY FOCUSED project is kept
+--     on; every other instance is switched offline.
 -- A plain gfx window has no automatic dock menu, so this builds its own via
 -- gfx.showmenu() + gfx.dock().
 --
 -- RIGHT-CLICK MENU:
 --   Dock Window in Docker / Undock Window
 --   Source ->  Effect on a track (manual) / Hardware input (extension) /
---              Application (extension, macOS)
---   Application -> pick an app (apps with an open audio stream are first,
---                  marked "audio active": open, not always audible),
---                  or "All system audio (except REAPER)"
---                  (picking one also switches the source to "Application").
+--              Application (extension)
 --   Hardware input ->  Mono -> pick an input, or Stereo -> pick a pair
 --                      (picking one also switches the source to "Hardware input").
+--   Application -> "All system audio (except REAPER)", or pick an app (in
+--                  alphabetical order; "audio active" = it has an open
+--                  audio stream, not always audible)
+--                  (picking one also switches the source to "Application").
 --   Buffer length  ->  5-60 seconds (presets or Custom...). Changing the
---                      input or the length restarts the buffer, so earlier
---                      audio is cleared.
+--                      length clears the buffer. Changing the input or the
+--                      app, or switching between Hardware input and
+--                      Application, keeps the earlier audio if the sample
+--                      rate stays the same.
 --   Support (Ko-fi) :  at the bottom, opens ko-fi.com/danielkharrat
 --   Your choices are remembered across projects and restarts.
 --
@@ -44,9 +47,36 @@
 -- arrange view to drop it there. Drop on the empty area below the last
 -- track to put it on a new track. The audio is written to a file in that
 -- project's media folder.
+-- While you carry the clip, the arrange view shows it with a blue outline
+-- where it will land (also in the place of the new track). It has the level
+-- and size of the final item, so it can look smaller than in this window.
+-- No outline = no drop there.
+-- In Shuffle (Pro Tools Edit Modes extension), the clip follows the mouse and
+-- the blue outline shows the clip edge where it will land.
 --
 -- Requires the SWS extension (for BR_GetMouseCursorContext*), plus the
--- Daniel_Always Recording extension for the hardware input source.
+-- Daniel_Always Recording extension for the hardware input and application
+-- sources. js_ReaScriptAPI gives keyboard focus back to REAPER.
+-- The landing outline needs ReaImGui and js_ReaScriptAPI. Without them the
+-- drop still works, but there is no outline.
+--
+-- CHANGELOG
+--   2.9: smoother waveform edges on the carried clip, full detail on Retina and
+--        scaled screens.
+--   2.8: the waveform of the carried clip has the same smooth edges and color
+--        as the dropped item.
+--   2.7: in Shuffle (Pro Tools Edit Modes extension), a blue outline shows
+--        where the clip will land. Fixed: with an older Pro Tools Edit Modes,
+--        a drop on a new track in Shuffle crashed REAPER.
+--   2.6: the preview also works if ReaImGui was installed without ReaPack.
+--   2.5: the audio is kept from the moment you pick up the clip. New audio in
+--        the buffer no longer gets into a clip you are holding (needs
+--        extension v1.5; manual mode: the JSFX from the same release).
+--        Manual mode: no more false spike in the waveform after a mono drop.
+--   2.4: the preview looks like the final item: real level, stereo, REAPER's
+--        peak display settings, item colors. Full detail needs extension v1.4.
+--   2.3: the outline also shows the waveform of the carried clip.
+--   2.2: a blue outline shows where the clip will land while you drag it.
 
 -- TOOLBAR BUTTON: put the extension's action "Daniel_Always Recording:
 -- Show window (toggle)" on a toolbar button. It runs this script and lights
@@ -106,7 +136,7 @@ local EXT_SECTION = "AlwaysRecording_Display"   -- window dock state + source mo
 
 -- the extension (reaper_daniel_always_recording) gives these functions
 local HAS_EXT = reaper.APIExists("Daniel_AlwaysRec_GetInfo")
--- application source: needs extension v1.1 on macOS 14.2+
+-- application source: needs extension v1.1+ and a system that supports it
 local HAS_APP = reaper.APIExists("Daniel_AlwaysRec_GetApps") and reaper.Daniel_AlwaysRec_GetApps("") == true
 local IS_MAC = reaper.GetOS():find("OSX") ~= nil or reaper.GetOS():find("mac") ~= nil
 local DISP_N = 600
@@ -115,7 +145,7 @@ local peaks_arr = reaper.new_array(DISP_N)
 -- SOURCE MODE (remembered):
 --   "input" = hardware input, recorded by the extension (DEFAULT)
 --   "track" = the Daniel_Always Recording JSFX placed manually on a track
---   "app"   = the audio of an application, recorded by the extension (macOS)
+--   "app"   = the audio of an application, recorded by the extension
 local mode = reaper.GetExtState(EXT_SECTION, "mode")
 if mode ~= "track" and not (mode == "app" and HAS_APP) then mode = "input" end
 
@@ -205,7 +235,7 @@ end
 -- Walks every open project. In manual mode, picks exactly one "winner"
 -- instance (the first one in the ACTIVE project), turns it ON and turns
 -- every other instance OFF, so only one instance ever processes audio and
--- nothing collides over the shared gmem channel. In hardware input mode
+-- nothing collides over the shared gmem channel. In the other modes
 -- (the extension records), every instance is turned OFF.
 -- full = false: scan only the active project (the other projects were
 -- already switched off by the last full scan). A full scan runs on a tab
@@ -283,6 +313,8 @@ local STATE_IDLE, STATE_SELECTING, STATE_CARRYING = 0, 1, 2
 local state = STATE_IDLE
 local sel_start, sel_end = nil, nil -- normalized 0..1 positions in the buffer
 local last_mdown = false
+local HAS_HOLD = reaper.APIExists("Daniel_AlwaysRec_HoldClip")   -- extension v1.5+
+local clip_held = false
 local last_rdown = false
 
 local function clamp(v, lo, hi)
@@ -338,7 +370,7 @@ local function clear_track_range(track, start, finish)
 end
 
 -- true once the window was closed with its X (a deliberate "off", unlike
--- REAPER quitting) -- exit() then clears the startup flag too
+-- REAPER quitting) -- exit() then clears the extension's "open" flag too
 local closed_by_user = false
 
 local function should_keep_running()
@@ -349,7 +381,11 @@ local function should_keep_running()
   return reaper.GetToggleCommandStateEx(section_id, cmd_id) == 1
 end
 
-local function try_drop()
+-- Where the carried clip lands if it is released now. The drop and the
+-- landing outline both use this, so they always agree.
+-- Returns track (nil for a new track), position, new_track -- or nothing if
+-- the mouse is not over a valid place.
+local function get_drop_target()
   if not reaper.BR_GetMouseCursorContext then return end
   local window, segment = reaper.BR_GetMouseCursorContext()
   local track = reaper.BR_GetMouseCursorContext_Track()
@@ -361,6 +397,12 @@ local function try_drop()
   if not track and window == "arrange" and segment == "empty" and pos and pos >= 0 then
     new_track = true
   end
+  if track and reaper.GetMediaTrackInfo_Value(track, "IP_TRACKNUMBER") <= 0 then return end -- master: it cannot hold items
+  if (new_track or track) and pos and pos >= 0 then return track, pos, new_track end
+end
+
+local function try_drop()
+  local track, pos, new_track = get_drop_target()
 
   local function create_track()
     local idx = reaper.CountTracks(0)
@@ -369,7 +411,7 @@ local function try_drop()
     return reaper.GetTrack(0, idx)
   end
 
-  if (new_track or track) and pos and pos >= 0 then
+  if pos then
     local a, b = sel_start, sel_end
     if a > b then a, b = b, a end
 
@@ -392,10 +434,12 @@ local function try_drop()
       reaper.SelectAllMediaItems(0, false)
       reaper.UpdateArrange()
       reaper.SetEditCurPos(pos, false, false)
-      reaper.gmem_write(8, track_idx)
+      -- an older JSFX reads slots 8 and 13, but those are also waveform points
+      local new_slots = reaper.gmem_read(705) == 1
+      reaper.gmem_write(new_slots and 703 or 8, track_idx)
       reaper.gmem_write(1, a)
       reaper.gmem_write(2, b - a)
-      reaper.gmem_write(13, host_track_is_mono() and 1 or 0)
+      reaper.gmem_write(new_slots and 704 or 13, host_track_is_mono() and 1 or 0)
       reaper.gmem_write(0, 1) -- trigger export in the JSFX
       return
     end
@@ -422,10 +466,351 @@ local function try_drop()
       if not ok and new_track then reaper.DeleteTrack(track) end   -- no empty leftover track
       reaper.PreventUIRefresh(-1)
       reaper.UpdateArrange()
-      reaper.Undo_EndBlock(ok and "Always Recording: drop audio" or "Always Recording: drop failed", -1)
+      local undo_text = ok and "Always Recording: drop audio" or "Always Recording: drop failed"
+      -- In Shuffle (= per-track ripple), older versions of Pro Tools Edit Modes
+      -- undo every edit named "drop" or "insert" and make it again. That undo
+      -- deletes the new track, and REAPER crashes. This name is left alone.
+      if ok and new_track and reaper.GetToggleCommandState(41990) == 1 then
+        undo_text = "Always Recording: audio on a new track"
+      end
+      reaper.Undo_EndBlock(undo_text, -1)
     end
   end
   -- if not over a valid track/position, the drop is simply cancelled
+end
+
+------------------------------------------------------------
+-- LANDING OUTLINE (while a clip is carried)
+------------------------------------------------------------
+
+-- Same blue outline as the Shuffle preview of "Pro Tools Edit Modes". Inside,
+-- the clip is drawn like REAPER will draw the final item. It is one
+-- click-through ReaImGui window over the arrange view.
+local outline = {
+  COLOR = 0x5B9BF0FF, THICK = 2, FALLBACK_H = 73,
+  BACK_ALPHA = 0xE0,      -- item background: a little see-through
+  MAX_COLUMNS = 4000,     -- limit per frame (all channels), keeps the drag smooth
+  REFRESH = 0.25,         -- seconds between two reads of the same waveform
+  HAS_DETAIL = reaper.APIExists("Daniel_AlwaysRec_GetClipPeaks"),   -- extension v1.4+
+}
+
+-- Loads ReaImGui the first time a clip is carried. false = not available.
+function outline.load()
+  if outline.ImGui == nil then
+    outline.ImGui = false
+    if reaper.APIExists("ImGui_GetBuiltinPath") and reaper.APIExists("JS_Window_ClientToScreen") then
+      local old_path = package.path
+      package.path = reaper.ImGui_GetBuiltinPath() .. "/?.lua"
+      local ok, lib = pcall(function() return require "imgui" "0.9.3" end)
+      package.path = old_path
+      if not ok then
+        -- imgui.lua is missing (ReaPack installs it, a manual ReaImGui install
+        -- does not): use ReaImGui's functions directly
+        lib = setmetatable({}, { __index = function(tbl, key)
+          local value = reaper["ImGui_" .. key]
+          if key:find("^StyleVar_") or key:find("^WindowFlags_") then value = value() end
+          tbl[key] = value
+          return value
+        end })
+      end
+      outline.ImGui = lib
+    end
+  end
+  return outline.ImGui
+end
+
+-- Top and bottom of the landing place, in arrange view pixels
+function outline.get_rows(track, new_track)
+  if not new_track then
+    local y = reaper.GetMediaTrackInfo_Value(track, "I_TCPY")
+    return y, y + reaper.GetMediaTrackInfo_Value(track, "I_TCPH")
+  end
+  -- a new track gets the height of the tracks that were not resized by hand
+  local new_h = outline.FALLBACK_H
+  for i = reaper.CountTracks(0) - 1, 0, -1 do
+    local tr = reaper.GetTrack(0, i)
+    local h = reaper.GetMediaTrackInfo_Value(tr, "I_TCPH")
+    if h > 0 and reaper.GetMediaTrackInfo_Value(tr, "I_HEIGHTOVERRIDE") == 0
+      and reaper.GetMediaTrackInfo_Value(tr, "I_FOLDERCOMPACT") == 0 and reaper.IsTrackVisible(tr, false) then
+      new_h = h
+      break
+    end
+  end
+  -- it goes below the last visible one (master track = -1)
+  for i = reaper.CountTracks(0) - 1, -1, -1 do
+    local tr = i >= 0 and reaper.GetTrack(0, i) or reaper.GetMasterTrack(0)
+    local full_h = reaper.GetMediaTrackInfo_Value(tr, "I_WNDH")   -- with its envelope lanes
+    local visible = i >= 0 and reaper.IsTrackVisible(tr, false)
+      or i < 0 and (reaper.GetMasterTrackVisibility() & 1) == 1
+    if visible and full_h > 0 then
+      local y = reaper.GetMediaTrackInfo_Value(tr, "I_TCPY") + full_h
+      return y, y + new_h
+    end
+  end
+  return 0, new_h
+end
+
+-- Shuffle: where the clip will land on this track (Pro Tools Edit Modes tells
+-- it, with the same rules as the drop). nil = not in Shuffle, or it stays where
+-- it is released. false = a locked clip is in the way: the drop is not done.
+function outline.get_shuffle_pos(track, pos, seconds)
+  if not (track and reaper.Daniel_EditModes_GetShuffleLanding) then return end
+  local state, land = reaper.Daniel_EditModes_GetShuffleLanding(track, pos, seconds)
+  if state == 2 then return false end
+  if state == 1 and math.abs(land - pos) > 1e-9 then return land end
+end
+
+-- The landing rectangle in arrange view pixels, cut to the visible part, then
+-- the full rectangle (not cut), the track, and the left edge of the Shuffle
+-- landing place (nil / false: see get_shuffle_pos).
+-- Returns nothing if there is no valid place.
+function outline.get_rect(arrange, seconds)
+  if seconds <= 0 then return end
+  local track, pos, new_track = get_drop_target()
+  if not pos then return end
+  local ok, view_w, view_h = reaper.JS_Window_GetClientSize(arrange)
+  if not ok then return end
+  local view_start = reaper.GetSet_ArrangeView2(0, false, 0, 0, 0, 0)
+  local zoom = reaper.GetHZoomLevel()   -- pixels per second
+  local fx1, fx2 = (pos - view_start) * zoom, (pos + seconds - view_start) * zoom
+  local fy1, fy2 = outline.get_rows(track, new_track)
+  local item_y, item_h = outline.get_item_area(track, fy2 - fy1)
+  fy1 = fy1 + item_y
+  fy2 = fy1 + item_h
+  local x1, x2 = math.max(fx1, 0), math.min(fx2, view_w)
+  local y1, y2 = math.max(fy1, 0), math.min(fy2, view_h)
+  if x2 <= x1 or y2 <= y1 then return end
+  local land = outline.get_shuffle_pos(track, pos, seconds)
+  local land_x = land and (land - view_start) * zoom or land
+  return x1, y1, x2, y2, fx1, fy1, fx2, fy2, track, land_x, view_w
+end
+
+-- The blue frame, 4 thin bars
+function outline.draw_frame(ImGui, draw_list, left, top, right, bottom)
+  local t = outline.THICK
+  ImGui.DrawList_AddRectFilled(draw_list, left, top, left + t, bottom, outline.COLOR)
+  ImGui.DrawList_AddRectFilled(draw_list, right - t, top, right, bottom, outline.COLOR)
+  ImGui.DrawList_AddRectFilled(draw_list, left, top, right, top + t, outline.COLOR)
+  ImGui.DrawList_AddRectFilled(draw_list, left, bottom - t, right, bottom, outline.COLOR)
+end
+
+-- Top and height of an item on this track, inside the track (pixels).
+-- An item that is already there tells it exactly (gap, label above the item).
+function outline.get_item_area(track, track_h)
+  if track and reaper.GetMediaTrackInfo_Value(track, "I_FREEMODE") == 0 then
+    local item = reaper.GetTrackMediaItem(track, 0)
+    if item then
+      local y = reaper.GetMediaItemInfo_Value(item, "I_LASTY")
+      local h = reaper.GetMediaItemInfo_Value(item, "I_LASTH")
+      if y >= 0 and h > 0 and y + h <= track_h and h > track_h / 2 then return y, h end
+    end
+  end
+  return 0, math.max(track_h - 4, 1)   -- REAPER's usual gap below items
+end
+
+-- Background and waveform colors (0xRRGGBB00) of a selected item on this track
+function outline.get_colors(track)
+  local num = track and reaper.GetMediaTrackInfo_Value(track, "IP_TRACKNUMBER") or reaper.CountTracks(0) + 1
+  local prefix = num % 2 == 1 and "col_tr1_" or "col_tr2_"
+  local function theme(key, default)
+    local c = reaper.GetThemeColor(prefix .. key, 0)
+    if c == -1 then return default, default, default end
+    return reaper.ColorFromNative(c & 0xFFFFFF)   -- some themes set extra high bits
+  end
+  local br, bg, bb = theme("itembgsel", 178)
+  local wr, wg, wb = theme("ps2", -1)   -- waveform of a selected item
+  if wr < 0 then wr, wg, wb = theme("peaks", 0) end
+  local custom = track and reaper.GetTrackColor(track) or 0
+  if custom ~= 0 then   -- colored track: REAPER tints the item
+    local r, g, b = reaper.ColorFromNative(custom & 0xFFFFFF)
+    br, bg, bb = (br + r) / 2, (bg + g) / 2, (bb + b) / 2
+    wr, wg, wb = wr * 0.75 + r * 0.25, wg * 0.75 + g * 0.25, wb * 0.75 + b * 0.25
+  end
+  local function pack(r, g, b)
+    return math.floor(r) << 24 | math.floor(g) << 16 | math.floor(b) << 8
+  end
+  return pack(br, bg, bb), pack(wr, wg, wb)
+end
+
+-- Waveform of the buffer part [from, from + len) (0..1) in n columns, true
+-- level. Returns channels, hi(c, i), lo(c, i): c = 0 or 1, i = 0 .. n - 1.
+function outline.get_peaks(wave, from, len, n)
+  if wave.detail and outline.HAS_DETAIL then
+    local o, now = outline, reaper.time_precise()
+    if not o.buf then o.buf = reaper.new_array(4 * o.MAX_COLUMNS) end
+    if o.from ~= from or o.len ~= len or o.n ~= n or now - o.read_at > o.REFRESH then
+      o.buf.resize(4 * n)
+      o.channels = reaper.Daniel_AlwaysRec_GetClipPeaks(from, len, o.buf)
+      o.from, o.len, o.n, o.read_at = from, len, n, now
+    end
+    if o.channels > 0 then
+      local buf = o.buf
+      return math.min(o.channels, 2),
+        function(c, i) return buf[2 * c * n + i + 1] end,
+        function(c, i) return buf[(2 * c + 1) * n + i + 1] end
+    end
+  end
+  -- older extension or manual mode: only the window's rough points
+  local last = wave.n - 1
+  local function level(_, i)
+    local p = clamp((from + len * i / n) * wave.n, 0, last)
+    local k = math.floor(p)
+    local v = wave.raw[k] + (wave.raw[math.min(k + 1, last)] - wave.raw[k]) * (p - k)
+    for j = k + 1, math.min(math.floor(p + len / n * wave.n), last) do
+      if wave.raw[j] > v then v = wave.raw[j] end
+    end
+    return v
+  end
+  return wave.channels, level, function(c, i) return -level(c, i) end
+end
+
+-- Draws the waveform like REAPER: +-1.0 fills the height, one half per channel
+-- in stereo, and the same options as REAPER's peak display settings.
+-- left/right = visible part, full_left/full_right = the whole clip.
+-- px = size of one screen pixel in ReaImGui units (0.5 on Retina).
+function outline.draw_wave(ImGui, draw_list, wave, left, right, full_left, full_right, top, height, color, px)
+  local gain = reaper.SNM_GetDoubleConfigVar and reaper.SNM_GetDoubleConfigVar("projpeaksgain", 1) or 1
+  local use_sqrt = reaper.GetToggleCommandState(42306) == 1   -- Peaks: Scale peaks by square root
+  local rectify  = reaper.GetToggleCommandState(42307) == 1   -- Peaks: Rectify peaks
+  local one_lane = reaper.GetToggleCommandState(42626) == 1   -- Peaks: Force mono peaks
+
+  local width, full_w = right - left, full_right - full_left
+  local n = clamp(math.ceil(width / px), 1, outline.MAX_COLUMNS // math.max(wave.channels, 1))
+  local sel = wave.b - wave.a
+  local channels, hi, lo = outline.get_peaks(wave,
+    wave.a + (left - full_left) / full_w * sel, width / full_w * sel, n)
+  if channels == 2 and one_lane then
+    local hi2, lo2 = hi, lo
+    channels = 1
+    hi = function(_, i) return (hi2(0, i) + hi2(1, i)) / 2 end
+    lo = function(_, i) return (lo2(0, i) + lo2(1, i)) / 2 end
+  end
+
+  local function scaled(v)
+    v = v * gain
+    if use_sqrt then v = v < 0 and -math.sqrt(-v) or math.sqrt(v) end
+    return clamp(v, -1, 1)
+  end
+  local lane_h, step = height / channels, width / n
+  local clear = color & ~0xFF   -- same color, fully transparent
+  local rect, fade = ImGui.DrawList_AddRectFilled, ImGui.DrawList_AddRectFilledMultiColor
+  for c = 0, channels - 1 do
+    local lane_top = top + c * lane_h
+    local zero = rectify and lane_top + lane_h or lane_top + lane_h / 2
+    local line_y = math.floor(zero) - (rectify and 1 or 0)
+    -- top and bottom of the waveform in column i
+    local function edges(i)
+      local up, down = scaled(hi(c, i)), scaled(lo(c, i))
+      if rectify then return zero - math.max(math.abs(up), math.abs(down)) * lane_h, zero end
+      return zero - up * lane_h / 2, zero - down * lane_h / 2
+    end
+    local y1, y2 = edges(0)
+    local prev1, prev2 = y1, y2
+    for i = 0, n - 1 do
+      local next1, next2 = y1, y2
+      if i < n - 1 then next1, next2 = edges(i + 1) end
+      -- Smooth edges: solid from in1 to in2, then a fade that ends halfway to
+      -- the higher neighbor column, at least one pixel long
+      local in1, in2 = y1 + px / 2, y2 - px / 2
+      if in1 > in2 then in1 = (y1 + y2) / 2 in2 = in1 end
+      local out1 = math.min((y1 + math.min(y1, prev1, next1)) / 2, in1 - px)
+      local out2 = math.max((y2 + math.max(y2, prev2, next2)) / 2, in2 + px)
+      if rectify then out2 = in2 end
+      -- silence: the zero line is enough
+      if out2 - out1 > 2.01 * px or math.abs(in1 - zero) > px / 2 then
+        local x1 = left + i * step
+        local x2 = x1 + step
+        fade(draw_list, x1, out1, x2, in1, clear, clear, color, color)
+        if in2 > in1 then rect(draw_list, x1, in1, x2, in2, color) end
+        if out2 > in2 then fade(draw_list, x1, in2, x2, out2, color, color, clear, clear) end
+      end
+      prev1, prev2, y1, y2 = y1, y2, next1, next2
+    end
+    rect(draw_list, left, line_y, right, line_y + 1, color)   -- zero line
+  end
+end
+
+-- Call on every frame while a clip is carried. When the calls stop, ReaImGui
+-- removes the outline by itself.
+-- wave = { a, b = selection 0..1, raw = the window's points (from index 0),
+--   n = their count, channels, detail = true if the extension has the audio }
+function outline.draw(seconds, wave)
+  local ImGui = outline.load()
+  if not ImGui then return end
+  local arrange = reaper.JS_Window_FindChildByID(reaper.GetMainHwnd(), 1000)
+  if not arrange then return end
+
+  if not (outline.ctx and ImGui.ValidatePtr(outline.ctx, "ImGui_Context*")) then
+    outline.ctx = ImGui.CreateContext("Daniel_Always Recording Outline")
+  end
+  local ctx = outline.ctx
+
+  -- Set on every frame, also when nothing is drawn: this keeps the context alive
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 0, 0)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowBorderSize, 0)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowRounding, 0)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowMinSize, 1, 1)
+
+  local x1, y1, x2, y2, fx1, fy1, fx2, fy2, track, land_x, view_w = outline.get_rect(arrange, seconds)
+  if x1 then
+    -- arrange view -> screen -> ReaImGui (the y axis is flipped on macOS,
+    -- so convert both corners and sort them)
+    local function convert(x, y)
+      local sx, sy = reaper.JS_Window_ClientToScreen(arrange, math.floor(x + 0.5), math.floor(y + 0.5))
+      return ImGui.PointConvertNative(ctx, sx, sy, false)
+    end
+    local function convert_rect(xa, xb)
+      local ax, ay = convert(xa, y1)
+      local bx, by = convert(xb, y2)
+      return math.min(ax, bx), math.min(ay, by), math.max(ax, bx), math.max(ay, by)
+    end
+    local left, top, right, bottom = convert_rect(x1, x2)
+    local w, h = right - left, bottom - top
+    local flags = ImGui.WindowFlags_NoDecoration | ImGui.WindowFlags_NoInputs
+      | ImGui.WindowFlags_NoNav | ImGui.WindowFlags_NoFocusOnAppearing
+      | ImGui.WindowFlags_NoDocking | ImGui.WindowFlags_NoSavedSettings
+      | ImGui.WindowFlags_NoBackground | ImGui.WindowFlags_TopMost
+    ImGui.SetNextWindowPos(ctx, left, top)
+    ImGui.SetNextWindowSize(ctx, math.max(w, 1), math.max(h, 1))
+    if ImGui.Begin(ctx, "##clip", nil, flags) then
+      local draw_list = ImGui.GetWindowDrawList(ctx)
+      local back, front = outline.get_colors(track)
+      ImGui.DrawList_AddRectFilled(draw_list, left, top, right, bottom, back | outline.BACK_ALPHA)
+      -- arrange pixels -> ReaImGui units (they differ with display scaling)
+      local sx, sy = w / (x2 - x1), h / (y2 - y1)
+      -- REAPER leaves 1 pixel above and 2 below the waveform
+      outline.draw_wave(ImGui, draw_list, wave, left, right,
+        left + (fx1 - x1) * sx, left + (fx2 - x1) * sx,
+        top + (fy1 + 1 - y1) * sy, math.max(fy2 - fy1 - 3, 1) * sy, front | 0xFF,
+        1 / math.max(ImGui.GetWindowDpiScale(ctx), 1))
+      -- in Shuffle the blue frame is at the landing place, not around the clip
+      if land_x == nil then outline.draw_frame(ImGui, draw_list, left, top, right, bottom) end
+      ImGui.End(ctx)
+    end
+    if land_x then
+      local lx1, lx2 = math.max(land_x, 0), math.min(land_x + fx2 - fx1, view_w)
+      if lx2 > lx1 then
+        -- 4 thin solid windows: the inside stays visible, also on screens
+        -- that cannot show transparent windows
+        local l, t, r, b = convert_rect(lx1, lx2)
+        local th = outline.THICK
+        local function bar(id, x, y, bw, bh)
+          ImGui.SetNextWindowPos(ctx, x, y)
+          ImGui.SetNextWindowSize(ctx, math.max(bw, 1), math.max(bh, 1))
+          if ImGui.Begin(ctx, id, nil, flags) then
+            ImGui.DrawList_AddRectFilled(ImGui.GetWindowDrawList(ctx), x, y, x + bw, y + bh, outline.COLOR)
+            ImGui.End(ctx)
+          end
+        end
+        bar("##left", l, t, th, b - t)
+        bar("##right", r - th, t, th, b - t)
+        bar("##top", l, t, r - l, th)
+        bar("##bottom", l, b - th, r - l, th)
+      end
+    end
+  end
+
+  ImGui.PopStyleVar(ctx, 4)
 end
 
 ------------------------------------------------------------
@@ -460,7 +845,7 @@ end
 local function set_input(v)
   if HAS_EXT then reaper.Daniel_AlwaysRec_SetInput(v) end
   if mode ~= "input" then set_mode("input")       -- picking an input switches the source (also resets)
-  else reset_selection() end                       -- the buffer restarts, so any old selection is stale
+  else reset_selection() end                       -- new input: start with no selection (the buffer keeps its audio)
 end
 
 local function set_app(key)
@@ -578,7 +963,7 @@ local function show_context_menu(mx, my)
     end
 
     if HAS_APP then
-      -- Application -> All system audio / apps (playing ones first)
+      -- Application -> All system audio / apps (alphabetical)
       sub("Application")
       local apps = get_apps()
       local _, cur_key = get_app_status()
@@ -683,6 +1068,7 @@ local FULL_SCAN_FRAMES = 60   -- ~2 s
 
 -- reused every frame (no new tables per frame)
 local raw, peaks = {}, {}
+local held_raw = {}   -- manual mode: the points at the moment the clip was picked up
 
 local function main()
   keepFocusOnReaper()
@@ -902,6 +1288,17 @@ local function main()
     if over_wf and mdown and not last_mdown then
       if inside_selection(mnorm) then
         state = STATE_CARRYING -- clicked inside the existing selection: pick it up
+        -- keep this audio: the buffer may record over it before the release
+        local a, b = math.min(sel_start, sel_end), math.max(sel_start, sel_end)
+        if mode == "track" then
+          -- the JSFX keeps it, and answers with 2 (an older JSFX does not answer)
+          reaper.gmem_write(701, a)
+          reaper.gmem_write(702, b - a)
+          reaper.gmem_write(700, 1)
+          for i = 0, disp_n - 1 do held_raw[i] = raw[i] end   -- for the preview
+        elseif HAS_HOLD then
+          clip_held = reaper.Daniel_AlwaysRec_HoldClip(a, b - a)
+        end
       else
         state = STATE_SELECTING -- clicked elsewhere: define a new selection
         sel_start = mnorm
@@ -918,7 +1315,21 @@ local function main()
     if not mdown then
       try_drop()
       state = STATE_IDLE
+    else
+      outline.wave = outline.wave or {}
+      local wave = outline.wave
+      wave.raw, wave.n, wave.detail = raw, disp_n, mode ~= "track"
+      if mode == "track" and reaper.gmem_read(700) == 2 then wave.raw = held_raw end
+      if mode == "track" then wave.channels = host_track_is_mono() and 1 or 2
+      elseif mode == "app" then wave.channels = 2
+      else wave.channels = (select(5, get_info()) & 1024) ~= 0 and 2 or 1 end
+      wave.a, wave.b = math.min(sel_start, sel_end), math.max(sel_start, sel_end)
+      outline.draw((wave.b - wave.a) * buf_seconds, wave)
     end
+  end
+  if clip_held and state ~= STATE_CARRYING then   -- dropped or cancelled
+    reaper.Daniel_AlwaysRec_HoldClip(0, 0)
+    clip_held = false
   end
   last_mdown = mdown
 
@@ -939,7 +1350,7 @@ local function exit()
   local window_state = gfx.dock(-1)
   reaper.SetExtState(EXT_SECTION, "dockstate", tostring(window_state), true)
   if HAS_EXT then reaper.Daniel_AlwaysRec_SetEnabled(false) end -- buffer off with the window
-  set_visual_state(false) -- buttons off; the ini flag is left alone when REAPER is quitting
+  set_visual_state(false) -- button off; the extension's "open" flag stays set when REAPER is quitting
   if closed_by_user and CAN_REMEMBER then reaper.Daniel_AlwaysRec_SetWindowOpen(false) end -- window X: don't reopen at the next start
 end
 

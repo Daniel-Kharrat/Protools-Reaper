@@ -1,6 +1,8 @@
 -- @description Daniel_AutoEQ Integration: headphone correction EQ from AutoEq measurements and targets, written to ReaEQ in Monitoring FX
--- @version 0.1
+-- @version 1.1
 -- @author Daniel Kharrat
+-- @changelog
+--   Fixed: error on line 80 when headphones were chosen before the target curves were loaded
 
 local SEP = package.config:sub(1, 1)
 local DATA = reaper.GetResourcePath() .. SEP .. "Data" .. SEP .. "Daniel Kharrat" .. SEP .. "AutoEQ Integration" .. SEP
@@ -753,8 +755,13 @@ local SUG = {
   min_gain_rms = 0.15, -- dB RMS a new band must improve, or the search stops
 }
 
+-- true when both curves have data (an empty target curve means the target file is not loaded yet)
+local function curves_ready()
+  return S.meas ~= nil and S.tcurve ~= nil and #S.meas.f > 1 and #S.tcurve.f > 1
+end
+
 local function suggest_bands()
-  if not (S.meas and S.tcurve) then return {}, nil end
+  if not curves_ready() then return {}, nil end
   local xs, raw = {}, {}
   for _, x in ipairs(GRID) do
     if x >= SUGGEST_MIN_F and x <= SUGGEST_MAX_F then
@@ -876,6 +883,10 @@ local function suggested_gain(bands)
 end
 
 local function apply_suggestion()
+  if not curves_ready() then
+    S.status = S.meas and "The target curves are not loaded yet." or "Choose headphones first."
+    return
+  end
   local bands, cost = suggest_bands()
   S.bands = bands
   S.gain = suggested_gain(bands)
@@ -884,6 +895,33 @@ local function apply_suggestion()
       #bands, SUG.gain_max, SUG.min_oct)
   end
   edit()
+end
+
+-- loads the target curves; headphones chosen before they arrive get their suggestion here
+local function load_targets()
+  if #S.target_header > 0 or S.targets_loading then return end
+  S.targets_loading = true
+  fetch_async(RAW .. url_enc("targets/All Harman Targets.csv"), "All Harman Targets.csv", function(tp)
+    S.targets_loading = false
+    local header, rows = load_target(tp)
+    if not header then
+      os.remove(tp) -- not a valid target file; do not keep it cached
+      S.status = "The target curves from GitHub were not valid. Choose the headphones again to retry."
+      return
+    end
+    if #S.target_header > 0 then return end -- a local target file was opened meanwhile
+    S.target_header, S.target_rows = header, rows
+    select_target_for(S.form or "over-ear")
+    if S.form then
+      apply_suggestion()
+      S.sel = 1
+    else
+      edit()
+    end
+  end, function()
+    S.targets_loading = false
+    S.status = "Could not load the target curves from GitHub. Choose the headphones again to retry. Details: fetch.log"
+  end)
 end
 
 local function load_selection(e, name)
@@ -899,7 +937,15 @@ local function load_selection(e, name)
     end
     S.meas = m
     S.hp_name = name
+    S.form = e.form
     rename_eq()
+    if #S.target_header == 0 then
+      S.bands, S.gain, S.sel = {}, 0, 1 -- no bands from the previous headphones
+      S.status = "Loading the target curves..."
+      edit()
+      load_targets()
+      return
+    end
     select_target_for(e.form)
     apply_suggestion()
     S.sel = 1
@@ -958,18 +1004,7 @@ local function init_site()
     S.list_state = "fail"
     S.status = "Could not load the headphone list from GitHub. Details: Data/Daniel Kharrat/AutoEQ Integration/fetch.log"
   end)
-  if #S.target_header == 0 then
-    fetch_async(RAW .. url_enc("targets/All Harman Targets.csv"), "All Harman Targets.csv", function(tp)
-      local header, rows = load_target(tp)
-      if header then
-        S.target_header, S.target_rows = header, rows
-        select_target_for("over-ear")
-        edit()
-      end
-    end, function()
-      S.status = "Could not load the target curves from GitHub. Details: fetch.log"
-    end)
-  end
+  load_targets()
 end
 
 ---------------------------------------------------------------- GUI (dark REAPER style, ReaEQ-like layout)

@@ -789,6 +789,13 @@
         <source platform="linux64" file="reaper_daniel_protools_edit_modes-x86_64.so">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/master/Extensions/Pro%20Tools%20Edit%20Modes/reaper_daniel_protools_edit_modes-x86_64.so</source>
       </version>
     </reapack>
+
+    <reapack name="Daniel_AAF for REAPER" type="extension" desc="Daniel_AAF for REAPER">
+      <version name="1.0" author="Daniel" time="2026-12-22T20:50:00Z">
+        <source platform="darwin" file="reaper_daniel_aaf.dylib">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/master/Extensions/AAF%20for%20Reaper/reaper_daniel_aaf.dylib</source>
+        <source platform="win64" file="reaper_daniel_aaf-x64.dll">https://github.com/Daniel-Kharrat/Protools-Reaper/raw/master/Extensions/AAF%20for%20Reaper/reaper_daniel_aaf-x64.dll</source>
+      </version>
+    </reapack>
     
   </category>
   
